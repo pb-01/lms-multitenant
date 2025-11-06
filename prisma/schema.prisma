@@ -1,0 +1,318 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TenantRole {
+  PROVIDER_ADMIN
+  ORG_ADMIN
+  INSTRUCTOR
+  STUDENT
+}
+
+enum IdentityProviderType {
+  OIDC
+}
+
+enum AudienceCode {
+  CORE
+  EXEC
+  FIN
+  IT
+}
+
+enum SubmissionStatus {
+  PENDING
+  SUBMITTED
+  GRADED
+}
+
+enum EnrollmentStatus {
+  ACTIVE
+  COMPLETED
+  WITHDRAWN
+}
+
+enum CohortSource {
+  PHISHING
+}
+
+enum TenantCourseVisibility {
+  ACTIVE
+  HIDDEN
+}
+
+model Tenant {
+  id           String              @id @default(cuid())
+  slug         String              @unique
+  name         String
+  brandingJson Json?
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+
+  identityProviders IdentityProvider[]
+  memberships       UserTenant[]
+  courses           Course[]
+  tenantCourses     TenantCourse[]
+  cohorts           Cohort[]
+  enrollments       Enrollment[]
+}
+
+model IdentityProvider {
+  id          String                 @id @default(cuid())
+  tenantId    String
+  type        IdentityProviderType
+  authority   String
+  clientId    String
+  clientSecret String
+  redirectUri String
+  metadataJson Json?
+  createdAt   DateTime               @default(now())
+  updatedAt   DateTime               @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, type])
+}
+
+model User {
+  id        String       @id @default(cuid())
+  email     String       @unique
+  name      String?
+  image     String?
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  memberships     UserTenant[]
+  enrollments     Enrollment[]
+  lessonProgress  LessonProgress[]
+  quizAttempts    QuizAttempt[]
+  submissions     Submission[]
+  cohortMemberships CohortMember[]
+}
+
+model UserTenant {
+  id        String     @id @default(cuid())
+  userId    String
+  tenantId  String
+  role      TenantRole
+  createdAt DateTime   @default(now())
+
+  user   User   @relation(fields: [userId], references: [id])
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([userId, tenantId])
+  @@index([tenantId, role])
+}
+
+model Audience {
+  code AudienceCode @id
+  name String
+
+  courses Course[]
+  cohorts Cohort[]
+}
+
+model Course {
+  id           String        @id @default(cuid())
+  tenantId     String?
+  title        String
+  slug         String
+  description  String
+  audienceCode AudienceCode
+  published    Boolean       @default(false)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  tenant   Tenant?   @relation(fields: [tenantId], references: [id])
+  audience Audience  @relation(fields: [audienceCode], references: [code])
+  modules  Module[]
+  lessons  Lesson[]
+  quizzes  Quiz[]
+  assignments Assignment[]
+  enrollments Enrollment[]
+  tenantCourses TenantCourse[]
+
+  @@unique([tenantId, slug])
+}
+
+model Module {
+  id        String   @id @default(cuid())
+  courseId  String
+  title     String
+  position  Int
+  createdAt DateTime @default(now())
+
+  course Course  @relation(fields: [courseId], references: [id])
+  lessons Lesson[]
+
+  @@unique([courseId, position])
+  @@index([courseId])
+}
+
+model Lesson {
+  id         String   @id @default(cuid())
+  moduleId   String
+  courseId   String
+  title      String
+  slug       String
+  videoUrl   String?
+  contentMd  String?
+  position   Int
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  module Module @relation(fields: [moduleId], references: [id])
+  course Course @relation(fields: [courseId], references: [id])
+  quiz   Quiz?
+  assignment Assignment?
+  progress LessonProgress[]
+
+  @@unique([moduleId, position])
+  @@unique([courseId, slug])
+  @@index([courseId])
+}
+
+model Quiz {
+  id        String   @id @default(cuid())
+  lessonId  String   @unique
+  payload   Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  lesson  Lesson       @relation(fields: [lessonId], references: [id])
+  attempts QuizAttempt[]
+}
+
+model QuizAttempt {
+  id          String   @id @default(cuid())
+  quizId      String
+  userId      String
+  responses   Json?
+  score       Float?
+  createdAt   DateTime @default(now())
+  completedAt DateTime?
+
+  quiz Quiz @relation(fields: [quizId], references: [id])
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId, quizId])
+}
+
+model Assignment {
+  id          String   @id @default(cuid())
+  lessonId    String   @unique
+  instructions String
+  metadata    Json?
+  dueAt       DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  lesson      Lesson      @relation(fields: [lessonId], references: [id])
+  submissions Submission[]
+}
+
+model Submission {
+  id           String           @id @default(cuid())
+  assignmentId String
+  userId       String
+  content      String?
+  attachments  Json?
+  status       SubmissionStatus @default(PENDING)
+  grade        Float?
+  submittedAt  DateTime?
+  gradedAt     DateTime?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  assignment Assignment @relation(fields: [assignmentId], references: [id])
+  user       User       @relation(fields: [userId], references: [id])
+
+  @@unique([assignmentId, userId])
+  @@index([userId])
+}
+
+model Enrollment {
+  id        String           @id @default(cuid())
+  tenantId  String
+  courseId  String
+  userId    String
+  cohortId  String?
+  status    EnrollmentStatus @default(ACTIVE)
+  progress  Float            @default(0)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  course Course @relation(fields: [courseId], references: [id])
+  user   User   @relation(fields: [userId], references: [id])
+  cohort Cohort? @relation(fields: [cohortId], references: [id])
+
+  @@unique([courseId, userId])
+  @@index([tenantId, status])
+}
+
+model LessonProgress {
+  id          String   @id @default(cuid())
+  lessonId    String
+  userId      String
+  completed   Boolean  @default(false)
+  completedAt DateTime?
+  progress    Float?   @default(0)
+  metadata    Json?
+  updatedAt   DateTime @updatedAt
+  createdAt   DateTime @default(now())
+
+  lesson Lesson @relation(fields: [lessonId], references: [id])
+  user   User   @relation(fields: [userId], references: [id])
+
+  @@unique([lessonId, userId])
+  @@index([userId])
+}
+
+model TenantCourse {
+  id        String                 @id @default(cuid())
+  tenantId  String
+  courseId  String
+  visibility TenantCourseVisibility @default(ACTIVE)
+  createdAt DateTime               @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  course Course @relation(fields: [courseId], references: [id])
+
+  @@unique([tenantId, courseId])
+}
+
+model Cohort {
+  id           String       @id @default(cuid())
+  tenantId     String
+  source       CohortSource
+  externalId   String
+  audienceCode AudienceCode
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id])
+  audience Audience @relation(fields: [audienceCode], references: [code])
+  members  CohortMember[]
+  enrollments Enrollment[]
+
+  @@unique([tenantId, source, externalId])
+}
+
+model CohortMember {
+  id       String @id @default(cuid())
+  cohortId String
+  userId   String
+  createdAt DateTime @default(now())
+
+  cohort Cohort @relation(fields: [cohortId], references: [id])
+  user   User   @relation(fields: [userId], references: [id])
+
+  @@unique([cohortId, userId])
+  @@index([userId])
+}
